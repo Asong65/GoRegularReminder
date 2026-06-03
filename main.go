@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -74,10 +77,11 @@ func RegularRemind() {
 			text = "喝水提醒小助手提醒您，该喝今天的第" + strconv.Itoa(nowNum+1) + "杯水了。"
 			PostQYWX(text)
 			fmt.Println("已发送")
-			if nowNum == maxNum {
-				c.Stop()
-			}
 			nowNum++
+			if nowNum > maxNum {
+				c.Stop()
+				return
+			}
 			_time = timeArr[nowNum]
 			hour = strconv.Itoa(_time)
 			if _time < 12 {
@@ -92,51 +96,93 @@ func RegularRemind() {
 	select {}
 }
 
-// JsonType
+// JsonType is the content type for JSON requests.
 var JsonType = "application/json;charset=utf-8"
 
-// 钉钉Url
-var DingDingUrl = "https://oapi.dingtalk.com/robot/send?access_token=c74ed8c3a605f20838dd6278daa43f733a6fa077166c10bb05e80d173ec32613"
+// getDingDingURL reads the DingDing webhook URL from the DINGTALK_WEBHOOK_URL
+// environment variable.
+func getDingDingURL() string {
+	u := os.Getenv("DINGTALK_WEBHOOK_URL")
+	if u == "" {
+		log.Fatal("DINGTALK_WEBHOOK_URL environment variable is not set")
+	}
+	return u
+}
 
-// 向钉钉发送消息
+// getQYWXURL reads the WeChat Work webhook URL from the QYWX_WEBHOOK_URL
+// environment variable.
+func getQYWXURL() string {
+	u := os.Getenv("QYWX_WEBHOOK_URL")
+	if u == "" {
+		log.Fatal("QYWX_WEBHOOK_URL environment variable is not set")
+	}
+	return u
+}
+
+// PostDingDing sends a text message to DingDing.
 func PostDingDing(text string, atAll string) {
 	fmt.Println()
 	fmt.Println(text)
-	body := "{\"at\":{\"isAtAll\":" + atAll + "},\"text\":{\"content\":\"" + text + "\"},\"msgtype\":\"text\"}"
-	res, err := http.Post(
-		DingDingUrl,
-		JsonType,
-		bytes.NewBuffer([]byte(body)))
+
+	isAtAll := atAll == "true"
+	payload := map[string]interface{}{
+		"msgtype": "text",
+		"text": map[string]string{
+			"content": text,
+		},
+		"at": map[string]interface{}{
+			"isAtAll": isAtAll,
+		},
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
-		fmt.Println("Error!\n", err.Error())
+		log.Printf("Error marshaling DingDing payload: %v", err)
+		return
+	}
+
+	res, err := http.Post(getDingDingURL(), JsonType, bytes.NewBuffer(body))
+	if err != nil {
+		log.Printf("Error posting to DingDing: %v", err)
+		return
 	}
 	defer res.Body.Close()
+
 	content, err := io.ReadAll(res.Body)
 	if err != nil {
-		fmt.Println("Error!\n", err.Error())
+		log.Printf("Error reading DingDing response: %v", err)
+		return
 	}
 	fmt.Println("接口返回值：", string(content))
 }
 
-// 企业微信Url
-var QYWXTestUrl = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=3a5066fa-8218-4f2a-b0e7-e3d0eb4351bc"
-
-// 向企业微信发送消息
+// PostQYWX sends a text message to WeChat Work (企业微信).
 func PostQYWX(text string) {
 	fmt.Println()
 	fmt.Println(text)
-	body := "{\"text\":{\"content\":\"" + text + "\"},\"msgtype\":\"text\"}"
-	res, err := http.Post(
-		QYWXTestUrl,
-		JsonType,
-		bytes.NewBuffer([]byte(body)))
+
+	payload := map[string]interface{}{
+		"msgtype": "text",
+		"text": map[string]string{
+			"content": text,
+		},
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
-		fmt.Println("Error!\n", err.Error())
+		log.Printf("Error marshaling QYWX payload: %v", err)
+		return
+	}
+
+	res, err := http.Post(getQYWXURL(), JsonType, bytes.NewBuffer(body))
+	if err != nil {
+		log.Printf("Error posting to QYWX: %v", err)
+		return
 	}
 	defer res.Body.Close()
+
 	content, err := io.ReadAll(res.Body)
 	if err != nil {
-		fmt.Println("Error!\n", err.Error())
+		log.Printf("Error reading QYWX response: %v", err)
+		return
 	}
 	fmt.Println("接口返回值：", string(content))
 }
